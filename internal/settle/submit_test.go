@@ -409,6 +409,44 @@ func ExampleSubmitter_Submit() {
 	fmt.Println("accept")
 }
 
+// ExampleChannelWithdrawnReader shows how a caller uses
+// ChannelWithdrawnReader. The interface has no fields to set — it is one
+// method — so what a caller constructs is its implementation, and then
+// passes that to ReconcileSubmitting. In production the implementation is
+// *internal/stellar.Channel, whose Withdrawn reads the one-way channel's
+// live withdrawn total on chain; ReconcileSubmitting compares every
+// 'submitting' row's cumulative amount against that total, confirming the
+// ones already covered and failing the ones that are not (the read itself
+// is the call shown here).
+//
+// The stand-in is the package's own fakeWithdrawnReader. Its withdrawn
+// field is the one value a caller's implementation supplies; err is its
+// failure hook and is left nil, and called is test bookkeeping, not
+// something a caller sets. The interface's zero value is a nil interface,
+// which is never usable — calling through it panics — which is why
+// ReconcileSubmitting takes the reader as a required argument rather than
+// defaulting to one.
+func ExampleChannelWithdrawnReader() {
+	// Compile-time proof the stand-in satisfies the interface: this line
+	// stops compiling if Withdrawn's signature ever drifts.
+	var _ ChannelWithdrawnReader = (*fakeWithdrawnReader)(nil)
+
+	reader := &fakeWithdrawnReader{withdrawn: big.NewInt(500)}
+	onChain, err := reader.Withdrawn(context.Background())
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("withdrawn on chain:", onChain)
+
+	// The zero value: a ChannelWithdrawnReader left unwired.
+	var unwired ChannelWithdrawnReader
+	fmt.Println("zero value is nil:", unwired == nil)
+
+	// Output:
+	// withdrawn on chain: 500
+	// zero value is nil: true
+}
+
 // ExampleSubmitter_ReconcileSubmitting demonstrates the ReconcileSubmitting
 // flow: resolving every 'submitting' settlements row for a channel against
 // the channel's own live on-chain state (§6 ordering rule 3).

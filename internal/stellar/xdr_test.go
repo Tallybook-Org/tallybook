@@ -146,6 +146,38 @@ func ExampleDecodeBool() {
 	// true
 }
 
+// ExampleErrWrongScValType shows how a caller gets an ErrWrongScValType:
+// a Decode* function returns it when handed an ScVal of a different type
+// than it asked for, and the caller matches it with errors.As rather than
+// string-matching the message. A caller never constructs one; the
+// package sets both fields from the discrepancy it found. As with the
+// other typed errors in this package (ExampleErrSimulationFailed,
+// ExampleErrTransactionFailed), only the zero value is built by hand
+// here, to show that it names ScValTypeScvBool for both fields — a value
+// the package never returns, because it always sets Got to the type it
+// actually received.
+func ExampleErrWrongScValType() {
+	var zero ErrWrongScValType
+	fmt.Printf("zero value: want=%s got=%s\n", zero.Want, zero.Got)
+
+	// Not something a caller does: DecodeU32 is handed a string ScVal, so
+	// it returns the typed error instead of a uint32.
+	_, err := DecodeU32(ScvString("not a u32"))
+
+	var typeErr *ErrWrongScValType
+	fmt.Println("wrong type:", errors.As(err, &typeErr))
+	fmt.Println("wanted u32:", typeErr.Want == xdr.ScValTypeScvU32)
+	fmt.Println("got string:", typeErr.Got == xdr.ScValTypeScvString)
+	fmt.Println("message:", err)
+
+	// Output:
+	// zero value: want=ScValTypeScvBool got=ScValTypeScvBool
+	// wrong type: true
+	// wanted u32: true
+	// got string: true
+	// message: stellar: expected ScVal type ScValTypeScvU32, got ScValTypeScvString
+}
+
 func ExampleErrWrongScValType_Error() {
 	err := &ErrWrongScValType{
 		Want: xdr.ScValTypeScvU32,
