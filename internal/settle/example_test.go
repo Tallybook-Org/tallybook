@@ -2,6 +2,44 @@ package settle
 
 import "fmt"
 
+// ExampleChannelStatus shows the one way a caller gets a ChannelStatus: by
+// converting the text read from channels.status. The database's CHECK
+// constraint (internal/store/migrations/0004_channels.sql) is what keeps
+// that column to the four constants, so the constants are the only values
+// a caller should ever construct or compare against. The zero value, the
+// empty string, is not one of them: a status left unset is a bug to
+// surface, never a channel to treat as open.
+//
+// Decide sweeps only open and closing channels. 'closing' means
+// close_start was observed, so it settles immediately instead of waiting
+// for a threshold; 'closed' and 'refunded' are both past the point where
+// sweeping is possible — on 'refunded' the funder has already reclaimed
+// the entire remaining balance, including any revenue that was earned but
+// never settled.
+func ExampleChannelStatus() {
+	// As scanned from `SELECT status FROM channels`, plus the zero value.
+	for _, raw := range []string{"open", "closing", "closed", "refunded", ""} {
+		switch status := ChannelStatus(raw); status {
+		case ChannelStatusOpen:
+			fmt.Printf("%q: watched; sweep per the policy\n", status)
+		case ChannelStatusClosing:
+			fmt.Printf("%q: close_start seen, settle immediately\n", status)
+		case ChannelStatusClosed:
+			fmt.Printf("%q: channel done, nothing left to sweep\n", status)
+		case ChannelStatusRefunded:
+			fmt.Printf("%q: remainder refunded, unsettled revenue is lost\n", status)
+		default:
+			fmt.Printf("%q: not a legal channel status\n", status)
+		}
+	}
+	// Output:
+	// "open": watched; sweep per the policy
+	// "closing": close_start seen, settle immediately
+	// "closed": channel done, nothing left to sweep
+	// "refunded": remainder refunded, unsettled revenue is lost
+	// "": not a legal channel status
+}
+
 // ExamplePeriodStatus shows the one way a caller gets a PeriodStatus: by
 // converting the text read from periods.status. The database's CHECK
 // constraint (internal/store/migrations/0001_periods.sql) is what keeps

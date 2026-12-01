@@ -79,6 +79,57 @@ func ExampleDefaultRetryOptions() {
 	// true
 }
 
+// ExampleRetryOptions shows the split in RetryOptions between what a
+// caller sets and what the package fills in. A caller sets the backoff
+// policy and the deadline; Now, Sleep, and Jitter are left nil, and
+// resolved — called on entry to SubmitWithRetry — replaces each nil hook
+// with the real clock, a real timer, and real +/-20% jitter. Tests
+// override exactly those three with fakeClock, fakeSleeper, and
+// identityJitter (step 48's "testable without a real clock"), which is
+// the only reason they are fields at all.
+//
+// DefaultRetryOptions is the shortcut for the policy half: the same six
+// fields, set to values that suit a settlement that must land before
+// deadline. Constructing the struct directly, as here, is for a channel
+// whose deadline warrants a different schedule.
+//
+// The zero RetryOptions is not a usable policy. resolved backstops
+// InitialDelay to one second and Multiplier to two, but Deadline stays
+// the zero time, which means "no deadline, retry indefinitely" — the
+// opposite of §6's "never give up before the deadline passes" — so a
+// settlement built from it never escalates. The example constructs the
+// real value instead.
+func ExampleRetryOptions() {
+	deadline := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	opts := RetryOptions{
+		InitialDelay:   2 * time.Second,
+		MaxDelay:       time.Minute,
+		Multiplier:     2,
+		Deadline:       deadline,
+		TightenAfter:   10 * time.Minute,
+		TightenedDelay: 5 * time.Second,
+	}
+
+	fmt.Println("caller-set backoff:", opts.InitialDelay, opts.MaxDelay, opts.Multiplier)
+	fmt.Println("caller-set deadline window:", opts.TightenAfter, opts.TightenedDelay)
+	fmt.Println("hooks left for the package:",
+		opts.Now == nil, opts.Sleep == nil, opts.Jitter == nil)
+
+	// What SubmitWithRetry does on entry, shown explicitly so the split
+	// between caller-set fields and package-set fields is visible.
+	resolved := opts.resolved()
+	fmt.Println("hooks wired by the package:",
+		resolved.Now != nil, resolved.Sleep != nil, resolved.Jitter != nil)
+	fmt.Println("deadline left as the caller set it:", resolved.Deadline.Equal(deadline))
+
+	// Output:
+	// caller-set backoff: 2s 1m0s 2
+	// caller-set deadline window: 10m0s 5s
+	// hooks left for the package: true true true
+	// hooks wired by the package: true true true
+	// deadline left as the caller set it: true
+}
+
 func TestIsPermanent(t *testing.T) {
 	tests := []struct {
 		name string
