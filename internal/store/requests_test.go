@@ -3,9 +3,13 @@ package store
 import (
 	"context"
 	"encoding/hex"
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Tallybook-Org/tallybook/internal/httpapi"
 )
@@ -374,6 +378,62 @@ func ExampleRequestStore() {
 	//
 	// No // Output: is asserted because RecordRequest's behaviour depends on
 	// the database state and the example uses a nil pool placeholder.
+}
+
+// ExampleRequestStore_RecordRequest shows the call the collector's
+// metering middleware makes through httpapi.Recorder for each metered
+// request. No // Output: is asserted, so go test compiles this example but
+// does not run it: RecordRequest's only effect is a row in the requests
+// table, which needs a reachable, migrated Postgres. Compiling it still
+// breaks the build if RecordRequest's signature or RecordedRequest's fields
+// change, which is the part worth protecting. The package's own test
+// helpers (testPool, mustHexBytes) need a *testing.T, so the pool is built
+// the way ExampleReconciler_ReconcilePeriod builds one: pgxpool.New
+// connects lazily, so constructing it opens nothing.
+func ExampleRequestStore_RecordRequest() {
+	pool, err := pgxpool.New(context.Background(), "postgres://tallybook:tallybook@localhost:5433/tallybook?sslmode=disable")
+	if err != nil {
+		fmt.Println("open pool:", err)
+		return
+	}
+	defer pool.Close()
+
+	store := NewRequestStore(pool)
+
+	// The middleware fills RequestID with fresh random bytes and
+	// EndpointHash with the hash of the matched route; fixed bytes stand in
+	// for both here.
+	var requestID, endpointHash [32]byte
+	requestID[31] = 0x01
+	endpointHash[31] = 0x02
+
+	req := httpapi.RecordedRequest{
+		RequestID:      requestID,
+		Operator:       "GDOLCHAOYP63BEHGAUJJS5IVQNUXLPBWCHO2HZRBTZRU52XBMW2TRJLM",
+		Consumer:       "GAJ46LDZSSYAB4YY6VMPM763P652ZROT7TBG3YYE3BZBAUZDXYDDK6OY",
+		EndpointHash:   endpointHash,
+		Method:         "GET",
+		PathTemplate:   "/v1/items/{id}",
+		UnitCount:      3,
+		PriceVersion:   1,
+		ChargedAmount:  big.NewInt(4500), // integer base units, never a float
+		Protocol:       httpapi.ProtocolX402,
+		Channel:        "", // only an mpp_session request carries a channel
+		ObservedLedger: 123456,
+		PeriodID:       42, // the open billing period; 0 is written as a NULL period_id
+	}
+
+	// Every external call gets its own timeout (CLAUDE.md §8).
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := store.RecordRequest(ctx, req); err != nil {
+		// A retry of the same RequestID fails on the UNIQUE constraint
+		// rather than writing a duplicate row.
+		fmt.Println("record request:", err)
+		return
+	}
+	fmt.Println("recorded")
 }
 
 func mustHexBytes(t *testing.T, suffix string) []byte {
