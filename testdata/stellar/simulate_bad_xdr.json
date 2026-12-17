@@ -1,0 +1,15 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "transactionData": "AAAAAAAAAAMAAAAB",
+    "minResourceFee": "100",
+    "events": [],
+    "results": [
+      {
+        "auth": [],
+        "xdr": "!!!not-valid-base64-at-all!!!"
+      }
+    ]
+  }
+}

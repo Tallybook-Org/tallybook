@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "error": "HostError: VM trapped with status ContractFailure",
+    "transactionData": "",
+    "minResourceFee": "0",
+    "events": [],
+    "results": []
+  }
+}
