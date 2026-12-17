@@ -16,7 +16,14 @@ var migrationsFS embed.FS
 // Migrations returns every numbered migration in internal/store/migrations,
 // sorted by version. Callers pass the result to Migrate.
 func Migrations() ([]Migration, error) {
-	sub, err := fs.Sub(migrationsFS, "migrations")
+	return migrationsFrom(migrationsFS, "migrations")
+}
+
+// migrationsFrom parses the migrations under dir in fsys. It is separate from
+// Migrations so tests can reach the error returns: the embedded filesystem and
+// its directory are fixed at compile time and cannot be made to fail.
+func migrationsFrom(fsys fs.FS, dir string) ([]Migration, error) {
+	sub, err := fs.Sub(fsys, dir)
 	if err != nil {
 		return nil, fmt.Errorf("store: open embedded migrations: %w", err)
 	}

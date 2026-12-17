@@ -2,9 +2,12 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"testing"
+	"testing/fstest"
 )
 
 // ExampleMigrations lists every migration embedded in the binary in the
@@ -115,5 +118,37 @@ func TestMigrations_ApplyCleanly(t *testing.T) {
 	)
 	if err == nil {
 		t.Error("insert of a short request_id succeeded, want a constraint violation")
+	}
+}
+
+// TestMigrationsFrom_Errors drives the error returns behind Migrations, which
+// the embedded filesystem itself can never trigger.
+func TestMigrationsFrom_Errors(t *testing.T) {
+	tests := []struct {
+		name    string
+		fsys    fs.FS
+		dir     string
+		wantErr error
+	}{
+		{name: "invalid directory path", fsys: fstest.MapFS{}, dir: "../migrations", wantErr: fs.ErrInvalid},
+		{name: "missing directory", fsys: fstest.MapFS{}, dir: "migrations", wantErr: fs.ErrNotExist},
+		{
+			name:    "directory with no migrations",
+			fsys:    fstest.MapFS{"migrations": &fstest.MapFile{Mode: fs.ModeDir}},
+			dir:     "migrations",
+			wantErr: ErrNoMigrations,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := migrationsFrom(tc.fsys, tc.dir)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("migrationsFrom error = %v, want %v", err, tc.wantErr)
+			}
+			if got != nil {
+				t.Errorf("migrationsFrom = %+v alongside an error, want nil", got)
+			}
+		})
 	}
 }

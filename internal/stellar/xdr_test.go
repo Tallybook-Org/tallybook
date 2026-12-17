@@ -935,3 +935,144 @@ func ExampleScvVec() {
 	// 1
 	// MppSession
 }
+
+// TestDecodeAddress_Errors drives every error return in DecodeAddress. The
+// XDR union lets a Type disagree with the arm that is actually set, so each
+// malformed shape a decoder could be handed gets its own case.
+func TestDecodeAddress_Errors(t *testing.T) {
+	address := func(a xdr.ScAddress) xdr.ScVal {
+		return xdr.ScVal{Type: xdr.ScValTypeScvAddress, Address: &a}
+	}
+
+	tests := []struct {
+		name      string
+		value     xdr.ScVal
+		wrongType bool
+		wantErr   string
+	}{
+		{
+			name:      "not an address",
+			value:     ScvVoid(),
+			wrongType: true,
+			wantErr:   "expected ScVal type",
+		},
+		{
+			name:      "address type with no address",
+			value:     xdr.ScVal{Type: xdr.ScValTypeScvAddress},
+			wrongType: true,
+			wantErr:   "expected ScVal type",
+		},
+		{
+			name:    "account with no account id",
+			value:   address(xdr.ScAddress{Type: xdr.ScAddressTypeScAddressTypeAccount}),
+			wantErr: "account type but no ed25519 key",
+		},
+		{
+			name: "account with no ed25519 key",
+			value: address(xdr.ScAddress{
+				Type:      xdr.ScAddressTypeScAddressTypeAccount,
+				AccountId: &xdr.AccountId{Type: xdr.PublicKeyTypePublicKeyTypeEd25519},
+			}),
+			wantErr: "account type but no ed25519 key",
+		},
+		{
+			name:    "contract with no contract id",
+			value:   address(xdr.ScAddress{Type: xdr.ScAddressTypeScAddressTypeContract}),
+			wantErr: "contract type but no contract id",
+		},
+		{
+			name:    "unsupported address type",
+			value:   address(xdr.ScAddress{Type: xdr.ScAddressType(99)}),
+			wantErr: "unsupported ScAddress type",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := DecodeAddress(tc.value)
+			if err == nil {
+				t.Fatalf("DecodeAddress = %q, want an error", got)
+			}
+			if got != "" {
+				t.Errorf("DecodeAddress returned %q alongside an error, want empty", got)
+			}
+			var typeErr *ErrWrongScValType
+			if errors.As(err, &typeErr) != tc.wrongType {
+				t.Errorf("errors.As(%v, *ErrWrongScValType) = %t, want %t", err, !tc.wrongType, tc.wrongType)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error = %q, want it to contain %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// TestMapField covers both the lookup and the missing-field error, which has
+// to name the field and hand back a zero ScVal.
+func TestMapField(t *testing.T) {
+	fields := map[string]xdr.ScVal{"amount": ScvU64(1250)}
+
+	tests := []struct {
+		name    string
+		m       map[string]xdr.ScVal
+		key     string
+		wantErr string
+	}{
+		{name: "present", m: fields, key: "amount"},
+		{name: "missing", m: fields, key: "payer", wantErr: `stellar: map missing field "payer"`},
+		{name: "empty map", m: map[string]xdr.ScVal{}, key: "amount", wantErr: `stellar: map missing field "amount"`},
+		{name: "nil map", m: nil, key: "amount", wantErr: `stellar: map missing field "amount"`},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := MapField(tc.m, tc.key)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("MapField returned unexpected error: %v", err)
+				}
+				if got != tc.m[tc.key] {
+					t.Errorf("MapField = %+v, want %+v", got, tc.m[tc.key])
+				}
+				return
+			}
+			if err == nil || err.Error() != tc.wantErr {
+				t.Fatalf("MapField error = %v, want %q", err, tc.wantErr)
+			}
+			if got != (xdr.ScVal{}) {
+				t.Errorf("MapField = %+v alongside an error, want the zero ScVal", got)
+			}
+		})
+	}
+}
+
+// TestMarshalScValBase64_Errors covers the marshal failure: an ScVal whose
+// discriminant names no XDR arm cannot be encoded.
+func TestMarshalScValBase64_Errors(t *testing.T) {
+	tests := []struct {
+		name  string
+		value xdr.ScVal
+	}{
+		{name: "discriminant past the last arm", value: xdr.ScVal{Type: xdr.ScValType(999)}},
+		{name: "negative discriminant", value: xdr.ScVal{Type: xdr.ScValType(-1)}},
+		{name: "invalid value nested in a vec", value: ScvVec([]xdr.ScVal{{Type: xdr.ScValType(999)}})},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := MarshalScValBase64(tc.value)
+			if err == nil {
+				t.Fatalf("MarshalScValBase64 = %q, want an error", got)
+			}
+			if got != "" {
+				t.Errorf("MarshalScValBase64 returned %q alongside an error, want empty", got)
+			}
+			if !strings.HasPrefix(err.Error(), "stellar: marshal scval: ") {
+				t.Errorf("error = %q, want the marshal context", err)
+			}
+			if errors.Unwrap(err) == nil {
+				t.Errorf("error %v does not wrap the XDR encoder's error", err)
+			}
+		})
+	}
+}
