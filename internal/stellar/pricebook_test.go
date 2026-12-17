@@ -107,6 +107,48 @@ func TestPriceBook_Latest(t *testing.T) {
 	}
 }
 
+// TestPriceBook_Latest_InvalidOperator covers the ScvAddress error branch of
+// Latest — when the operator argument is not a valid G... or C... strkey the
+// function returns an error before making any RPC call.
+func TestPriceBook_Latest_InvalidOperator(t *testing.T) {
+	tests := []struct {
+		name     string
+		operator string
+	}{
+		{"empty", ""},
+		{"not strkey", "not-a-valid-address"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// No server needed: ScvAddress fails before the first RPC call.
+			pb := NewPriceBook(NewClient("http://127.0.0.1:0", nil), realPriceBookContractID, "")
+			_, err := pb.Latest(context.Background(), tt.operator)
+			if err == nil {
+				t.Fatalf("Latest(%q) returned nil error, want error for invalid operator", tt.operator)
+			}
+			if !strings.Contains(err.Error(), "price_book: latest:") {
+				t.Errorf("error %q does not carry expected price_book: latest: prefix", err.Error())
+			}
+		})
+	}
+}
+
+// TestPriceBook_Latest_BadResult covers the DecodeU32 error branch of Latest —
+// when the simulate call succeeds but returns an ScVal of the wrong type
+// (ScvVoid here, recorded in testdata/stellar/pricebook_latest_bad_result.json).
+func TestPriceBook_Latest_BadResult(t *testing.T) {
+	srv := singleFixtureServer(t, "pricebook_latest_bad_result")
+	pb := NewPriceBook(NewClient(srv.URL, nil), realPriceBookContractID, "")
+
+	_, err := pb.Latest(context.Background(), realOperator)
+	if err == nil {
+		t.Fatal("Latest with wrong-type ScVal returned nil error, want DecodeU32 error")
+	}
+	if !strings.Contains(err.Error(), "price_book: latest:") {
+		t.Errorf("error %q does not carry expected price_book: latest: prefix", err.Error())
+	}
+}
+
 func TestPriceBook_Latest_NotFound(t *testing.T) {
 	srv := singleFixtureServer(t, "pricebook_latest_not_found")
 	pb := NewPriceBook(NewClient(srv.URL, nil), realPriceBookContractID, "")
