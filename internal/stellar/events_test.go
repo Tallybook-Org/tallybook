@@ -781,3 +781,54 @@ func ExampleStatementResolveEvent() {
 	// zero value: seq=0 credited=<nil>
 	// event matches submitted resolution: true
 }
+
+// TestDecodeChannelRefundEvent_ErrorPaths covers all three error paths in
+// DecodeChannelRefundEvent: bad base64, non-address field 0, and non-i128
+// field 1.
+func TestDecodeChannelRefundEvent_ErrorPaths(t *testing.T) {
+	const validFrom = "GAJ46LDZSSYAB4YY6VMPM763P652ZROT7TBG3YYE3BZBAUZDXYDDK6OY"
+
+	// valid address ScVal for field 0
+	addrVal, err := ScvAddress(validFrom)
+	if err != nil {
+		t.Fatalf("ScvAddress: %v", err)
+	}
+
+	// helper to build a 2-field vec as base64
+	vec2B64 := func(t *testing.T, f0, f1 xdr.ScVal) string {
+		t.Helper()
+		b64, err := MarshalScValBase64(ScvVec([]xdr.ScVal{f0, f1}))
+		if err != nil {
+			t.Fatalf("MarshalScValBase64: %v", err)
+		}
+		return b64
+	}
+
+	tests := []struct {
+		name  string
+		value string
+	}{
+		{
+			name:  "invalid base64",
+			value: "not-valid-base64!!!",
+		},
+		{
+			// field 0 is a u32, not an address ScVal
+			name:  "field 0 not an address",
+			value: vec2B64(t, ScvU32(42), ScvU32(99)),
+		},
+		{
+			// field 0 is a valid address, field 1 is a u32 not an i128
+			name:  "field 1 not an i128",
+			value: vec2B64(t, addrVal, ScvU32(99)),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := DecodeChannelRefundEvent(tt.value)
+			if err == nil {
+				t.Fatal("DecodeChannelRefundEvent returned nil error")
+			}
+		})
+	}
+}

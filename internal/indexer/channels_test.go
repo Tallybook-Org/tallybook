@@ -580,3 +580,133 @@ func TestIngestor_Tick_ConcurrentDuplicateWithdrawalAppliedOnce(t *testing.T) {
 		t.Errorf("concurrent replay produced withdrawn=%s settled=%s, want 1000 and 1000", withdrawn, settled)
 	}
 }
+
+// TestApplyChannelWithdraw_MalformedValueErrors covers the first error path in
+// applyChannelWithdraw: DecodeChannelWithdrawEvent returning an error when the
+// event's Value is not valid XDR base64.
+func TestApplyChannelWithdraw_MalformedValueErrors(t *testing.T) {
+	pool := testIndexerPool(t)
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer tx.Rollback(ctx)
+
+	ev := stellar.EventInfo{
+		ContractID: testChannelAddress,
+		Ledger:     1000,
+		Value:      "not-valid-base64!!!",
+	}
+	if err := applyChannelWithdraw(ctx, tx, ev); err == nil {
+		t.Fatal("applyChannelWithdraw returned nil error for malformed event value")
+	}
+}
+
+// TestApplyChannelWithdraw_ExecError covers the second error path in
+// applyChannelWithdraw: tx.Exec returning an error. A rolled-back transaction
+// ensures the Exec call fails with pgx.ErrTxClosed before touching the DB.
+func TestApplyChannelWithdraw_ExecError(t *testing.T) {
+	pool := testIndexerPool(t)
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	// Rollback closes the transaction; subsequent Exec calls return ErrTxClosed.
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("rollback tx: %v", err)
+	}
+
+	ev := withdrawEventInfo(t, 1000, 300) // valid event — decode succeeds; Exec fails
+	if err := applyChannelWithdraw(ctx, tx, ev); err == nil {
+		t.Fatal("applyChannelWithdraw returned nil error for a closed transaction")
+	}
+}
+
+// TestApplyChannelOpen_MalformedValueErrors covers the first error path in
+// applyChannelOpen: DecodeChannelOpenEvent returning an error when the
+// event's Value is not valid XDR base64.
+func TestApplyChannelOpen_MalformedValueErrors(t *testing.T) {
+	pool := testIndexerPool(t)
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer tx.Rollback(ctx)
+
+	ev := stellar.EventInfo{
+		ContractID: testChannelAddress,
+		Ledger:     1000,
+		Value:      "not-valid-base64!!!",
+	}
+	if err := applyChannelOpen(ctx, tx, ev, testOperator); err == nil {
+		t.Fatal("applyChannelOpen returned nil error for malformed event value")
+	}
+}
+
+// TestApplyChannelOpen_ExecError covers the third error path in
+// applyChannelOpen: tx.Exec returning an error after decode succeeds and
+// the operator check passes. A rolled-back transaction ensures Exec fails
+// with pgx.ErrTxClosed.
+func TestApplyChannelOpen_ExecError(t *testing.T) {
+	pool := testIndexerPool(t)
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	// Rollback closes the transaction; subsequent Exec calls return ErrTxClosed.
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("rollback tx: %v", err)
+	}
+
+	ev := openEventInfo(t, 1000, 5_000_000, 1440) // valid event, operator matches
+	if err := applyChannelOpen(ctx, tx, ev, testOperator); err == nil {
+		t.Fatal("applyChannelOpen returned nil error for a closed transaction")
+	}
+}
+
+// TestApplyChannelClose_MalformedValueErrors covers the first error path in
+// applyChannelClose: DecodeChannelCloseEvent returning an error when the
+// event's Value is not valid XDR base64.
+func TestApplyChannelClose_MalformedValueErrors(t *testing.T) {
+	pool := testIndexerPool(t)
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer tx.Rollback(ctx)
+
+	ev := stellar.EventInfo{
+		ContractID: testChannelAddress,
+		Ledger:     1000,
+		Value:      "not-valid-base64!!!",
+	}
+	if err := applyChannelClose(ctx, tx, ev); err == nil {
+		t.Fatal("applyChannelClose returned nil error for malformed event value")
+	}
+}
+
+// TestApplyChannelClose_ExecError covers the second error path in
+// applyChannelClose: tx.Exec returning an error after decode succeeds.
+// A rolled-back transaction ensures Exec fails with pgx.ErrTxClosed.
+func TestApplyChannelClose_ExecError(t *testing.T) {
+	pool := testIndexerPool(t)
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	// Rollback closes the transaction; subsequent Exec calls return ErrTxClosed.
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("rollback tx: %v", err)
+	}
+
+	ev := closeEventInfo(t, 1000, 1000) // valid event — decode succeeds; Exec fails
+	if err := applyChannelClose(ctx, tx, ev); err == nil {
+		t.Fatal("applyChannelClose returned nil error for a closed transaction")
+	}
+}

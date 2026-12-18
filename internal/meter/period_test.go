@@ -627,3 +627,76 @@ func ExamplePeriodCloser_ClosePeriod() {
 	_ = ctx
 	fmt.Println("compile-check")
 }
+
+// TestFindOpenPeriod_DBError covers the non-ErrNoRows error path in
+// findOpenPeriod: a cancelled context causes pool.QueryRow to fail with
+// context.Canceled, which is wrapped and returned (not swallowed as nil).
+func TestFindOpenPeriod_DBError(t *testing.T) {
+	pool := testMeterPool(t)
+	pc := NewPeriodCloser(pool)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // cancel before the query runs
+
+	_, err := pc.findOpenPeriod(ctx, testScope(), nil)
+	if err == nil {
+		t.Fatal("findOpenPeriod returned nil error for a cancelled context")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want error wrapping context.Canceled", err)
+	}
+}
+
+// TestCloseBoundaryFor_VersionAtError covers the first error path in
+// closeBoundaryFor: catalog.VersionAt returning ErrNoVersionAt when
+// currentLedger predates every published version. The function must
+// propagate that error unchanged so callers can inspect it.
+func TestCloseBoundaryFor_VersionAtError(t *testing.T) {
+	sched, err := ParseSchedule([]byte(`{"rules":[{"method":"GET","path_template":"/v1/x","unit_price":"1"}]}`))
+	if err != nil {
+		t.Fatalf("ParseSchedule: %v", err)
+	}
+	catalog, err := NewCatalog(CatalogVersion{Version: 1, EffectiveLedger: 1000, Schedule: sched})
+	if err != nil {
+		t.Fatalf("NewCatalog: %v", err)
+	}
+
+	// ledger 500 predates the earliest version (effective at 1000),
+	// so VersionAt returns ErrNoVersionAt — the first error path.
+	_, gotErr := closeBoundaryFor(catalog, 1, 500)
+	if gotErr == nil {
+		t.Fatal("closeBoundaryFor returned nil error for a ledger that predates all versions")
+	}
+	if !errors.Is(gotErr, ErrNoVersionAt) {
+		t.Errorf("error = %v, want error wrapping ErrNoVersionAt", gotErr)
+	}
+}
+
+// TestCloseBoundaryFor_NoCatalogVersionAfter covers the second error path
+// in closeBoundaryFor: EffectiveLedgerAfter returning false. The comment in
+// the source calls this "unreachable in practice" (a later version existing
+// is what makes currentVersion.Version != priceVersion), but it is reachable
+// when priceVersion is not in the catalog at all — both proving the branch
+// executes and validating the error message it returns.
+func TestCloseBoundaryFor_NoCatalogVersionAfter(t *testing.T) {
+	sched, err := ParseSchedule([]byte(`{"rules":[{"method":"GET","path_template":"/v1/x","unit_price":"1"}]}`))
+	if err != nil {
+		t.Fatalf("ParseSchedule: %v", err)
+	}
+	// Two versions so VersionAt(2000) succeeds (returns version 2).
+	catalog, err := NewCatalog(
+		CatalogVersion{Version: 1, EffectiveLedger: 1000, Schedule: sched},
+		CatalogVersion{Version: 2, EffectiveLedger: 2000, Schedule: sched},
+	)
+	if err != nil {
+		t.Fatalf("NewCatalog: %v", err)
+	}
+
+	// priceVersion 99 is unknown to the catalog: VersionAt(2000) returns
+	// version 2 (success), 2 != 99 so we reach EffectiveLedgerAfter(99),
+	// which returns false — triggering the second error path.
+	_, gotErr := closeBoundaryFor(catalog, 99, 2000)
+	if gotErr == nil {
+		t.Fatal("closeBoundaryFor returned nil error when EffectiveLedgerAfter returns false")
+	}
+}
