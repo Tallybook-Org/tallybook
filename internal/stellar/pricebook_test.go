@@ -284,3 +284,78 @@ func ExamplePriceBookVersion() {
 	// uri: https://pay.example.com/schedule-v1.json
 	// effective_ledger: 5000000
 }
+
+// GetVersion has three error returns. The happy path above exercises none of
+// them; these three tests drive each one so the function's error branches are
+// covered (not just the happy path).
+
+func TestPriceBook_GetVersion_InvalidOperator(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("GetVersion contacted RPC for an invalid operator address")
+	}))
+	t.Cleanup(srv.Close)
+	pb := NewPriceBook(NewClient(srv.URL, nil), realPriceBookContractID, "")
+
+	got, err := pb.GetVersion(context.Background(), "not-a-stellar-address", 2)
+	if err == nil {
+		t.Fatal("GetVersion returned nil error for an invalid operator address")
+	}
+	if got != nil {
+		t.Errorf("GetVersion returned a value alongside the error: %+v", got)
+	}
+	if !strings.Contains(err.Error(), "price_book: get_version:") {
+		t.Errorf("error %q does not identify the get_version call", err)
+	}
+}
+
+func TestPriceBook_GetVersion_SimulationError(t *testing.T) {
+	// A simulation-level failure: the RPC answers, but the contract call would
+	// trap (NotFound, discriminant 2), so SimulateCall returns ErrSimulationFailed.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"latestLedger":1,"error":"HostError: Error(Contract, #2)"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	pb := NewPriceBook(NewClient(srv.URL, nil), realPriceBookContractID, "")
+
+	got, err := pb.GetVersion(context.Background(), realOperator, 2)
+	if err == nil {
+		t.Fatal("GetVersion returned nil error for a failed simulation")
+	}
+	if got != nil {
+		t.Errorf("GetVersion returned a value alongside the error: %+v", got)
+	}
+	var simErr *ErrSimulationFailed
+	if !errors.As(err, &simErr) {
+		t.Fatalf("error %v does not wrap *ErrSimulationFailed", err)
+	}
+	if !strings.Contains(err.Error(), "price_book: get_version:") {
+		t.Errorf("error %q does not identify the get_version call", err)
+	}
+}
+
+func TestPriceBook_GetVersion_MalformedResult(t *testing.T) {
+	// The simulation succeeds, but its return value is a u32 where the price
+	// book decoder expects a map: decodePriceBookVersion must fail cleanly.
+	notAMap, err := MarshalScValBase64(ScvU32(7))
+	if err != nil {
+		t.Fatalf("marshal ScVal: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"result":{"latestLedger":1,"results":[{"auth":[],"xdr":%q}]}}`, notAMap)
+	}))
+	t.Cleanup(srv.Close)
+	pb := NewPriceBook(NewClient(srv.URL, nil), realPriceBookContractID, "")
+
+	got, err := pb.GetVersion(context.Background(), realOperator, 2)
+	if err == nil {
+		t.Fatal("GetVersion returned nil error for a non-map result value")
+	}
+	if got != nil {
+		t.Errorf("GetVersion returned a value alongside the error: %+v", got)
+	}
+	if !strings.Contains(err.Error(), "price_book: get_version:") {
+		t.Errorf("error %q does not identify the get_version call", err)
+	}
+}
