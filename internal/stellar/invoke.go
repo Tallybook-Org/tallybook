@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/stellar/go-stellar-sdk/keypair"
@@ -294,7 +295,10 @@ func randomNonce() (int64, error) {
 	// "a negative nonce (0xC0FFEE_i64)" as evidence; 0xC0FFEE is 12648430,
 	// which is positive, so it did not show what it claimed to.
 	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
+	// io.ReadFull on rand.Reader rather than rand.Read: since Go 1.24 the
+	// latter crashes the process on failure instead of returning, which
+	// would leave this error path dead and panic from library code.
+	if _, err := io.ReadFull(rand.Reader, b[:]); err != nil {
 		return 0, err
 	}
 	return int64(binary.BigEndian.Uint64(b[:])), nil
