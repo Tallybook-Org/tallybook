@@ -702,3 +702,12 @@ func ExampleAnchorer_UnresolvedAttempts() {
 		fmt.Println("period", id, "resolved:", res.Resolved, "anchored:", res.Anchored)
 	}
 }
+
+// TestProtocolFor_UnknownProtocol covers the default branch of protocolFor:
+// an unrecognised protocol string must return a non-nil error.
+func TestProtocolFor_UnknownProtocol(t *testing.T) {
+	_, err := protocolFor("not_a_real_protocol")
+	if err == nil {
+		t.Fatal("protocolFor returned nil error for unknown protocol")
+	}
+}

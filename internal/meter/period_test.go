@@ -627,3 +627,22 @@ func ExamplePeriodCloser_ClosePeriod() {
 	_ = ctx
 	fmt.Println("compile-check")
 }
+
+// TestFindOpenPeriod_DBError covers the non-ErrNoRows error path in
+// findOpenPeriod: a cancelled context causes pool.QueryRow to fail with
+// context.Canceled, which is wrapped and returned (not swallowed as nil).
+func TestFindOpenPeriod_DBError(t *testing.T) {
+	pool := testMeterPool(t)
+	pc := NewPeriodCloser(pool)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // cancel before the query runs
+
+	_, err := pc.findOpenPeriod(ctx, testScope(), nil)
+	if err == nil {
+		t.Fatal("findOpenPeriod returned nil error for a cancelled context")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want error wrapping context.Canceled", err)
+	}
+}
