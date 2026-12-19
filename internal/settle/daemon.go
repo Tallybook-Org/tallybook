@@ -84,6 +84,60 @@ func (d *Daemon) LastSuccessfulChainRead() (time.Time, bool) {
 	return d.chainRead.get()
 }
 
+// submittingSettlementsSQL lists every channel with at least one
+// settlements row still in status 'submitting' (0006_settlements.sql).
+const submittingSettlementsSQL = `
+SELECT DISTINCT channel FROM settlements WHERE status = 'submitting' ORDER BY channel`
+
+// ReconcileUnresolved resolves every settlement left 'submitting' by an
+// earlier process against the chain's real withdrawn total, before the
+// daemon starts ticking. It is §6 ordering rule 3's restart requirement
+// ("On restart, reconcile any submitting row against the chain before
+// doing anything else") applied to settlements, the same step cmd/collector
+// runs for anchor attempts via anchor.Driver.ReconcileUnresolved.
+//
+// Without it a 'submitting' row is terminal: Submit and SubmitWithRetry
+// both refuse to act on one (ErrSettlementInFlight, which IsPermanent
+// treats as non-retryable), so every later tick for that channel would log
+// the same error and settle nothing, restart after restart.
+// ReconcileSubmitting is the only thing that clears it.
+//
+// One channel failing to reconcile is logged and skipped, not fatal: the
+// rest still get reconciled, and the failed one is retried on the next
+// restart. It returns how many settlement rows it resolved.
+func (d *Daemon) ReconcileUnresolved(ctx context.Context) (int, error) {
+	rows, err := d.pool.Query(ctx, submittingSettlementsSQL)
+	if err != nil {
+		return 0, fmt.Errorf("settle: daemon: list submitting settlements: %w", err)
+	}
+	var channels []string
+	for rows.Next() {
+		var address string
+		if err := rows.Scan(&address); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("settle: daemon: scan submitting settlement: %w", err)
+		}
+		channels = append(channels, address)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, fmt.Errorf("settle: daemon: list submitting settlements: %w", err)
+	}
+	rows.Close()
+
+	resolved := 0
+	for _, address := range channels {
+		records, err := d.submitter.ReconcileSubmitting(ctx, address, d.channelFactory(address))
+		if err != nil {
+			slog.ErrorContext(ctx, "settle: daemon: reconcile submitting settlement",
+				"channel", address, "error", err)
+			continue
+		}
+		resolved += len(records)
+	}
+	return resolved, nil
+}
+
 const watchedChannelsSQL = `
 SELECT address, status, refund_deadline_ledger FROM channels WHERE status IN ('open', 'closing')`
 

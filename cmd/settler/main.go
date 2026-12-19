@@ -129,6 +129,16 @@ func run(ctx context.Context) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		// Reconcile before ticking: §6's ordering rule 3 requires any
+		// settlement left 'submitting' by an earlier process to be
+		// resolved against the chain before anything new is submitted for
+		// that channel. A failure here is logged and retried on the next
+		// restart, never fatal to the daemon loop itself.
+		if n, err := daemon.ReconcileUnresolved(ctx); err != nil {
+			slog.Error("settler: reconcile unresolved settlements", "error", err, "resolved", n)
+		} else if n > 0 {
+			slog.Info("settler: reconciled unresolved settlements", "resolved", n)
+		}
 		slog.Info("settler: daemon loop starting", "tick", cfg.SettlerTick)
 		daemon.Run(ctx, cfg.SettlerTick)
 		slog.Info("settler: daemon loop stopped")
