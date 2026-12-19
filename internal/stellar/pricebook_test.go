@@ -2,6 +2,7 @@ package stellar
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/stellar/go-stellar-sdk/keypair"
 	"github.com/stellar/go-stellar-sdk/strkey"
+	"github.com/stellar/go-stellar-sdk/xdr"
 )
 
 // realOperator is a real operator address with real published price book
@@ -283,4 +285,173 @@ func ExamplePriceBookVersion() {
 	// version: 1
 	// uri: https://pay.example.com/schedule-v1.json
 	// effective_ledger: 5000000
+}
+
+// simulateSuccessServer returns a server that always responds with a
+// simulateTransaction success whose return value is the provided ScVal.
+func simulateSuccessServer(t *testing.T, returnVal xdr.ScVal) *httptest.Server {
+	t.Helper()
+	xdrB64, err := MarshalScValBase64(returnVal)
+	if err != nil {
+		t.Fatalf("simulateSuccessServer: MarshalScValBase64: %v", err)
+	}
+	body, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"result": map[string]any{
+			"transactionData": "AAAA",
+			"minResourceFee":  "100",
+			"events":          []any{},
+			"results":         []map[string]any{{"xdr": xdrB64}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("simulateSuccessServer: json.Marshal: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// buildGetTransactionSuccessBody returns a JSON getTransaction SUCCESS
+// response whose resultMetaXdr encodes a TransactionMeta V3 carrying returnVal
+// as its Soroban return value.
+func buildGetTransactionSuccessBody(t *testing.T, returnVal xdr.ScVal) []byte {
+	t.Helper()
+	meta := xdr.TransactionMeta{
+		V: 3,
+		V3: &xdr.TransactionMetaV3{
+			Ext:         xdr.ExtensionPoint{V: 0},
+			SorobanMeta: &xdr.SorobanTransactionMeta{Ext: xdr.SorobanTransactionMetaExt{V: 0}, ReturnValue: returnVal},
+		},
+	}
+	raw, err := meta.MarshalBinary()
+	if err != nil {
+		t.Fatalf("buildGetTransactionSuccessBody: MarshalBinary: %v", err)
+	}
+	body, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"result": map[string]any{
+			"status":          "SUCCESS",
+			"hash":            strings.Repeat("0", 64),
+			"resultMetaXdr":   base64.StdEncoding.EncodeToString(raw),
+			"ledger":          1000,
+			"ledgerCloseTime": "1000",
+			"resultXdr":       "",
+		},
+	})
+	if err != nil {
+		t.Fatalf("buildGetTransactionSuccessBody: json.Marshal: %v", err)
+	}
+	return body
+}
+
+// TestPriceBook_VersionAt_Errors covers the three error returns in VersionAt
+// (Closes #501).
+func TestPriceBook_VersionAt_Errors(t *testing.T) {
+	t.Run("bad_operator_address", func(t *testing.T) {
+		// ScvAddress returns an error for a non-strkey string.
+		pb := NewPriceBook(NewClient("http://127.0.0.1:1", nil), realPriceBookContractID, "")
+		_, err := pb.VersionAt(context.Background(), "not-a-valid-stellar-address", 1)
+		if err == nil {
+			t.Fatal("expected error for invalid operator address, got nil")
+		}
+		if !strings.Contains(err.Error(), "version_at") {
+			t.Errorf("error %v does not mention version_at", err)
+		}
+	})
+
+	t.Run("simulation_error", func(t *testing.T) {
+		// simulate_transaction_error fixture returns result.error, triggering ErrSimulationFailed.
+		srv := singleFixtureServer(t, "simulate_transaction_error")
+		pb := NewPriceBook(NewClient(srv.URL, nil), realPriceBookContractID, "")
+		_, err := pb.VersionAt(context.Background(), realOperator, 4600000)
+		if err == nil {
+			t.Fatal("expected error from simulation failure, got nil")
+		}
+		if !strings.Contains(err.Error(), "version_at") {
+			t.Errorf("error %v does not mention version_at", err)
+		}
+	})
+
+	t.Run("decode_result_wrong_type", func(t *testing.T) {
+		// Server returns a successful simulation with an ScvString instead of ScvU32.
+		srv := simulateSuccessServer(t, ScvString("not-uint32"))
+		pb := NewPriceBook(NewClient(srv.URL, nil), realPriceBookContractID, "")
+		_, err := pb.VersionAt(context.Background(), realOperator, 4600000)
+		if err == nil {
+			t.Fatal("expected decode error for wrong result type, got nil")
+		}
+		if !strings.Contains(err.Error(), "version_at") {
+			t.Errorf("error %v does not mention version_at", err)
+		}
+	})
+}
+
+// TestPriceBook_Publish_Errors covers the reachable error returns in Publish.
+// The ScvAddress(signer.Address()) branch is unreachable: keypair.Full always
+// returns a valid G... strkey. The two reachable branches are InvokeAndSubmit
+// failure and DecodeU32 failure on the return value (Closes #503).
+func TestPriceBook_Publish_Errors(t *testing.T) {
+	signer, err := keypair.ParseFull("SBE7WEPVPEWTUGU2BV5UKXMATWS5P47HZQQ3VPCVCHMXK37UMS63DUFU")
+	if err != nil {
+		t.Fatalf("parse signer: %v", err)
+	}
+	var scheduleHash [32]byte
+
+	t.Run("invoke_and_submit_error", func(t *testing.T) {
+		// getLedgerEntries succeeds; simulateTransaction returns an error response.
+		srv := methodRoutedServer(t, map[string]string{
+			"getLedgerEntries":    "pricebook_publish_01_getledgerentries_account",
+			"simulateTransaction": "simulate_transaction_error",
+		})
+		pb := NewPriceBook(NewClient(srv.URL, nil), realPriceBookContractID, "Test SDF Network ; September 2015")
+		_, _, err := pb.Publish(context.Background(), signer, scheduleHash, "https://example.com/schedule.json", 4750000)
+		if err == nil {
+			t.Fatal("expected error from InvokeAndSubmit failure, got nil")
+		}
+		if !strings.Contains(err.Error(), "publish") {
+			t.Errorf("error %v does not mention publish", err)
+		}
+	})
+
+	t.Run("decode_result_wrong_type", func(t *testing.T) {
+		// Full 4-call flow succeeds but getTransaction returns an ScvString
+		// as the Soroban return value instead of ScvU32.
+		wrongTypeMeta := buildGetTransactionSuccessBody(t, ScvString("not-uint32"))
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				Method string `json:"method"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			fixtures := map[string]string{
+				"getLedgerEntries":    "pricebook_publish_01_getledgerentries_account",
+				"simulateTransaction": "pricebook_publish_02_simulate",
+				"sendTransaction":     "pricebook_publish_03_send",
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if name, ok := fixtures[req.Method]; ok {
+				data := loadFixtureRaw(t, name)
+				_, _ = w.Write(data)
+			} else {
+				_, _ = w.Write(wrongTypeMeta)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		pb := NewPriceBook(NewClient(srv.URL, nil), realPriceBookContractID, "Test SDF Network ; September 2015")
+		_, _, err := pb.Publish(context.Background(), signer, scheduleHash, "https://example.com/schedule.json", 4750000)
+		if err == nil {
+			t.Fatal("expected decode error for non-U32 publish return value, got nil")
+		}
+		if !strings.Contains(err.Error(), "publish") {
+			t.Errorf("error %v does not mention publish", err)
+		}
+	})
 }

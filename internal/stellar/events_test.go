@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -780,4 +781,143 @@ func ExampleStatementResolveEvent() {
 	// Output:
 	// zero value: seq=0 credited=<nil>
 	// event matches submitted resolution: true
+}
+
+// TestDecodeStatementAnchorEvent_ErrorBranches covers every error return in
+// DecodeStatementAnchorEvent: wrong field count and each of the 7 field-decode
+// failures (Closes #498).
+func TestDecodeStatementAnchorEvent_ErrorBranches(t *testing.T) {
+	const addr = "GAAACAQDAQCQMBYIBEFAWDANBYHRAEISCMKBKFQXDAMRUGY4DUPB7JZX"
+	goodAddr, err := ScvAddress(addr)
+	if err != nil {
+		t.Fatalf("ScvAddress: %v", err)
+	}
+	goodI128, err := ScvI128(big.NewInt(1))
+	if err != nil {
+		t.Fatalf("ScvI128: %v", err)
+	}
+	// protocol wire form: Vec[Symbol("X402")] — matches scvProtocol(ProtocolX402)
+	goodProtocol := ScvVec([]xdr.ScVal{ScvSymbol("X402")})
+
+	valid := []xdr.ScVal{
+		goodAddr,                   // 0: operator
+		goodAddr,                   // 1: consumer
+		ScvU64(1),                  // 2: seq
+		ScvBytes(make([]byte, 32)), // 3: usage_root
+		goodI128,                   // 4: amount_billed
+		goodI128,                   // 5: amount_settled
+		goodProtocol,               // 6: protocol
+	}
+
+	mustB64 := func(t *testing.T, fields []xdr.ScVal) string {
+		t.Helper()
+		b64, err := MarshalScValBase64(ScvVec(fields))
+		if err != nil {
+			t.Fatalf("MarshalScValBase64: %v", err)
+		}
+		return b64
+	}
+
+	t.Run("wrong_field_count", func(t *testing.T) {
+		if _, err := DecodeStatementAnchorEvent(mustB64(t, valid[:6])); err == nil {
+			t.Error("expected error for wrong field count, got nil")
+		}
+	})
+
+	tests := []struct {
+		name string
+		pos  int
+		bad  xdr.ScVal
+	}{
+		{"bad_operator", 0, ScvU32(0)},
+		{"bad_consumer", 1, ScvU32(0)},
+		{"bad_seq", 2, ScvString("x")},
+		{"bad_usage_root", 3, ScvU32(0)},
+		{"bad_amount_billed", 4, ScvString("x")},
+		{"bad_amount_settled", 5, ScvString("x")},
+		{"bad_protocol", 6, ScvU32(0)},
+	}
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			fields := slices.Clone(valid)
+			fields[tc.pos] = tc.bad
+			if _, err := DecodeStatementAnchorEvent(mustB64(t, fields)); err == nil {
+				t.Errorf("expected error for position %d (%s), got nil", tc.pos, tc.name)
+			}
+		})
+	}
+}
+
+// TestDecodeChannelOpenEvent_ErrorBranches covers every error return in
+// DecodeChannelOpenEvent: wrong field count and each of the 6 field-decode
+// failures (Closes #500).
+func TestDecodeChannelOpenEvent_ErrorBranches(t *testing.T) {
+	const from = "GAAACAQDAQCQMBYIBEFAWDANBYHRAEISCMKBKFQXDAMRUGY4DUPB7JZX"
+	const to = "GCWV2YQTXWP72QTU5YX5FM237RCHY6REV6BL6TKBEFCQ5R2QCTX67VUG"
+	const token = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+
+	fromVal, err := ScvAddress(from)
+	if err != nil {
+		t.Fatalf("ScvAddress from: %v", err)
+	}
+	toVal, err := ScvAddress(to)
+	if err != nil {
+		t.Fatalf("ScvAddress to: %v", err)
+	}
+	tokenVal, err := ScvAddress(token)
+	if err != nil {
+		t.Fatalf("ScvAddress token: %v", err)
+	}
+	goodI128, err := ScvI128(big.NewInt(500))
+	if err != nil {
+		t.Fatalf("ScvI128: %v", err)
+	}
+
+	valid := []xdr.ScVal{
+		fromVal,                    // 0: from
+		ScvBytes(make([]byte, 32)), // 1: commitment_key
+		toVal,                      // 2: to
+		tokenVal,                   // 3: token
+		goodI128,                   // 4: amount
+		ScvU32(20),                 // 5: refund_waiting_period
+	}
+
+	mustB64 := func(t *testing.T, fields []xdr.ScVal) string {
+		t.Helper()
+		b64, err := MarshalScValBase64(ScvVec(fields))
+		if err != nil {
+			t.Fatalf("MarshalScValBase64: %v", err)
+		}
+		return b64
+	}
+
+	t.Run("wrong_field_count", func(t *testing.T) {
+		if _, err := DecodeChannelOpenEvent(mustB64(t, valid[:5])); err == nil {
+			t.Error("expected error for wrong field count, got nil")
+		}
+	})
+
+	tests := []struct {
+		name string
+		pos  int
+		bad  xdr.ScVal
+	}{
+		{"bad_from", 0, ScvU32(0)},
+		{"bad_commitment_key", 1, ScvU32(0)},
+		{"bad_to", 2, ScvU32(0)},
+		{"bad_token", 3, ScvU32(0)},
+		{"bad_amount", 4, ScvString("x")},
+		{"bad_refund_waiting_period", 5, ScvString("x")},
+	}
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			fields := slices.Clone(valid)
+			fields[tc.pos] = tc.bad
+			if _, err := DecodeChannelOpenEvent(mustB64(t, fields)); err == nil {
+				t.Errorf("expected error for position %d (%s), got nil", tc.pos, tc.name)
+			}
+		})
+	}
 }
