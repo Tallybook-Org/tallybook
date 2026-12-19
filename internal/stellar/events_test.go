@@ -555,6 +555,158 @@ func ExampleDecodeChannelRefundEvent() {
 	// amount: 9999
 }
 
+// TestDecodePriceBookPublishEvent_ErrorPaths covers the five error branches:
+// malformed base64, wrong field count, and a wrong type for each of the four
+// decoded fields (operator, version, schedule_hash, effective_ledger).
+func TestDecodePriceBookPublishEvent_ErrorPaths(t *testing.T) {
+	validAddr, err := ScvAddress("GBUSXHXV53RH2DXO4OJZXJY7AULCBFFO6DHGAAL6XK77BG5V2NSE253A")
+	if err != nil {
+		t.Fatalf("ScvAddress: %v", err)
+	}
+	var hashBytes [32]byte
+	validHash := ScvBytes(hashBytes[:])
+
+	tests := []struct {
+		name    string
+		buildB64 func() string
+		wantErr bool
+	}{
+		{
+			name:    "malformed base64",
+			buildB64: func() string { return "not-valid-base64!!!" },
+			wantErr: true,
+		},
+		{
+			name: "wrong field count (3 instead of 4)",
+			buildB64: func() string {
+				b, _ := MarshalScValBase64(ScvVec([]xdr.ScVal{validAddr, ScvU32(1), validHash}))
+				return b
+			},
+			wantErr: true,
+		},
+		{
+			name: "field 0 wrong type (u32 instead of address)",
+			buildB64: func() string {
+				b, _ := MarshalScValBase64(ScvVec([]xdr.ScVal{ScvU32(99), ScvU32(1), validHash, ScvU32(100)}))
+				return b
+			},
+			wantErr: true,
+		},
+		{
+			name: "field 1 wrong type (address instead of u32)",
+			buildB64: func() string {
+				b, _ := MarshalScValBase64(ScvVec([]xdr.ScVal{validAddr, validAddr, validHash, ScvU32(100)}))
+				return b
+			},
+			wantErr: true,
+		},
+		{
+			name: "field 2 wrong type (u32 instead of bytes)",
+			buildB64: func() string {
+				b, _ := MarshalScValBase64(ScvVec([]xdr.ScVal{validAddr, ScvU32(1), ScvU32(99), ScvU32(100)}))
+				return b
+			},
+			wantErr: true,
+		},
+		{
+			name: "field 3 wrong type (address instead of u32)",
+			buildB64: func() string {
+				b, _ := MarshalScValBase64(ScvVec([]xdr.ScVal{validAddr, ScvU32(1), validHash, validAddr}))
+				return b
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := DecodePriceBookPublishEvent(tc.buildB64())
+			if tc.wantErr && err == nil {
+				t.Error("expected error, got nil")
+			}
+			if !tc.wantErr && err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+// TestDecodeStatementDisputeEvent_ErrorPaths covers the five error branches:
+// malformed base64, wrong field count, and a wrong type for each of the four
+// decoded fields (operator, consumer, seq, reason_hash).
+func TestDecodeStatementDisputeEvent_ErrorPaths(t *testing.T) {
+	validAddr, err := ScvAddress("GBUSXHXV53RH2DXO4OJZXJY7AULCBFFO6DHGAAL6XK77BG5V2NSE253A")
+	if err != nil {
+		t.Fatalf("ScvAddress: %v", err)
+	}
+	var hashBytes [32]byte
+	validHash := ScvBytes(hashBytes[:])
+
+	tests := []struct {
+		name    string
+		buildB64 func() string
+		wantErr bool
+	}{
+		{
+			name:    "malformed base64",
+			buildB64: func() string { return "!!!" },
+			wantErr: true,
+		},
+		{
+			name: "wrong field count (3 instead of 4)",
+			buildB64: func() string {
+				b, _ := MarshalScValBase64(ScvVec([]xdr.ScVal{validAddr, validAddr, ScvU64(1)}))
+				return b
+			},
+			wantErr: true,
+		},
+		{
+			name: "field 0 wrong type (u32 instead of address)",
+			buildB64: func() string {
+				b, _ := MarshalScValBase64(ScvVec([]xdr.ScVal{ScvU32(1), validAddr, ScvU64(1), validHash}))
+				return b
+			},
+			wantErr: true,
+		},
+		{
+			name: "field 1 wrong type (u32 instead of address)",
+			buildB64: func() string {
+				b, _ := MarshalScValBase64(ScvVec([]xdr.ScVal{validAddr, ScvU32(1), ScvU64(1), validHash}))
+				return b
+			},
+			wantErr: true,
+		},
+		{
+			name: "field 2 wrong type (address instead of u64)",
+			buildB64: func() string {
+				b, _ := MarshalScValBase64(ScvVec([]xdr.ScVal{validAddr, validAddr, validAddr, validHash}))
+				return b
+			},
+			wantErr: true,
+		},
+		{
+			name: "field 3 wrong type (u32 instead of bytes)",
+			buildB64: func() string {
+				b, _ := MarshalScValBase64(ScvVec([]xdr.ScVal{validAddr, validAddr, ScvU64(1), ScvU32(99)}))
+				return b
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := DecodeStatementDisputeEvent(tc.buildB64())
+			if tc.wantErr && err == nil {
+				t.Error("expected error, got nil")
+			}
+			if !tc.wantErr && err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
 func TestDecodeEventFields_RejectsWrongLength(t *testing.T) {
 	valueB64, err := MarshalScValBase64(ScvVec([]xdr.ScVal{ScvU32(1)}))
 	if err != nil {

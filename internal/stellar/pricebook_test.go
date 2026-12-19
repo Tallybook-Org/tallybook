@@ -237,6 +237,63 @@ func ExampleNewPriceBook() {
 	// true
 }
 
+// TestPriceBook_GetVersion_ErrorPaths covers the three error branches of
+// GetVersion: an invalid operator address (ScvAddress), a simulation failure
+// (ErrSimulationFailed), and an un-decodable result (wrong map structure).
+func TestPriceBook_GetVersion_ErrorPaths(t *testing.T) {
+	tests := []struct {
+		name        string
+		operator    string
+		fixtureBody string
+		wantErrIs   func(error) bool
+	}{
+		{
+			name:     "invalid operator address",
+			operator: "not-a-stellar-address",
+			// server never reached; ScvAddress rejects it first
+			fixtureBody: `{"jsonrpc":"2.0","id":1,"result":{"latestLedger":1}}`,
+			wantErrIs:   func(err error) bool { return err != nil },
+		},
+		{
+			name:     "simulation failure",
+			operator: realOperator,
+			fixtureBody: `{"jsonrpc":"2.0","id":1,"result":{"error":"HostError: Error(Contract, #2)","latestLedger":1}}`,
+			wantErrIs: func(err error) bool {
+				var simErr *ErrSimulationFailed
+				return errors.As(err, &simErr)
+			},
+		},
+		{
+			name:     "result wrong type (u32 instead of map)",
+			operator: realOperator,
+			// returnVal is a u32 ScVal encoded as base64 — simulateTransaction
+			// wraps it in a "results" array with a "xdr" field.
+			fixtureBody: func() string {
+				u32Xdr, _ := MarshalScValBase64(ScvU32(42))
+				return `{"jsonrpc":"2.0","id":1,"result":{"results":[{"xdr":"` + u32Xdr + `"}],"latestLedger":1}}`
+			}(),
+			wantErrIs: func(err error) bool { return err != nil },
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(tc.fixtureBody)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(body)
+			}))
+			t.Cleanup(srv.Close)
+
+			pb := NewPriceBook(NewClient(srv.URL, nil), realPriceBookContractID, "")
+			_, err := pb.GetVersion(context.Background(), tc.operator, 1)
+			if !tc.wantErrIs(err) {
+				t.Errorf("GetVersion error = %v, did not match expected condition", err)
+			}
+		})
+	}
+}
+
 func ExamplePriceBook() {
 	// Construct a PriceBook binding via NewPriceBook — all three fields
 	// are provided by the caller; the package stores them verbatim.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math/big"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/stellar/go-stellar-sdk/keypair"
+	"github.com/stellar/go-stellar-sdk/xdr"
 )
 
 const realRegistryContractID = "CB75TTWGP3TLKEDGA2WOLEVCNKLUX6X5KS47GMWGBHUAVES7J55LY25M"
@@ -633,4 +635,89 @@ func ExampleDispute() {
 	// caller fields match: true
 	// after opening: openedLedger=4612540
 	// unresolved: credited 0
+}
+
+// TestStatementRegistry_ListStatements_ErrorPaths covers the five error
+// branches of ListStatements: invalid operator address, invalid consumer
+// address, SimulateCall failure, DecodeVec failure (wrong outer type), and
+// DecodeU64 failure (vec item is not u64).
+func TestStatementRegistry_ListStatements_ErrorPaths(t *testing.T) {
+	// A simulate response whose result XDR is a u32 scalar — not a vec.
+	wrongOuterTypeBody := func() string {
+		xdrB64, _ := MarshalScValBase64(ScvU32(42))
+		return `{"jsonrpc":"2.0","id":1,"result":{"results":[{"xdr":"` + xdrB64 + `"}],"latestLedger":1}}`
+	}()
+
+	// A simulate response whose result XDR is a vec containing a u32 — not u64.
+	wrongItemTypeBody := func() string {
+		xdrB64, _ := MarshalScValBase64(ScvVec([]xdr.ScVal{ScvU32(99)}))
+		return `{"jsonrpc":"2.0","id":1,"result":{"results":[{"xdr":"` + xdrB64 + `"}],"latestLedger":1}}`
+	}()
+
+	simErrBody := `{"jsonrpc":"2.0","id":1,"result":{"error":"HostError: Error(Contract, #2)","latestLedger":1}}`
+	okBody := `{"jsonrpc":"2.0","id":1,"result":{"results":[{"xdr":"AAAAEAAAAAEAAAADAAAABQAAAAAAAAAB"}],"latestLedger":1}}`
+
+	tests := []struct {
+		name     string
+		operator string
+		consumer string
+		body     string
+		wantErr  func(error) bool
+	}{
+		{
+			name:     "invalid operator address",
+			operator: "not-an-address",
+			consumer: registryConsumer,
+			body:     okBody,
+			wantErr:  func(err error) bool { return err != nil },
+		},
+		{
+			name:     "invalid consumer address",
+			operator: registryOperator,
+			consumer: "not-an-address",
+			body:     okBody,
+			wantErr:  func(err error) bool { return err != nil },
+		},
+		{
+			name:     "simulation failure",
+			operator: registryOperator,
+			consumer: registryConsumer,
+			body:     simErrBody,
+			wantErr: func(err error) bool {
+				var simErr *ErrSimulationFailed
+				return errors.As(err, &simErr)
+			},
+		},
+		{
+			name:     "result wrong outer type",
+			operator: registryOperator,
+			consumer: registryConsumer,
+			body:     wrongOuterTypeBody,
+			wantErr:  func(err error) bool { return err != nil },
+		},
+		{
+			name:     "result vec item wrong type",
+			operator: registryOperator,
+			consumer: registryConsumer,
+			body:     wrongItemTypeBody,
+			wantErr:  func(err error) bool { return err != nil },
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(tc.body)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(body)
+			}))
+			t.Cleanup(srv.Close)
+
+			registry := NewStatementRegistry(NewClient(srv.URL, nil), realRegistryContractID, "")
+			_, err := registry.ListStatements(context.Background(), tc.operator, tc.consumer)
+			if !tc.wantErr(err) {
+				t.Errorf("ListStatements error = %v, did not match expected condition", err)
+			}
+		})
+	}
 }
