@@ -106,9 +106,11 @@ func exampleRoutes() []route {
 		{
 			Method:       "GET",
 			PathTemplate: "/v1/example",
-			Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte("ok\n"))
+				if _, err := w.Write([]byte("ok\n")); err != nil {
+					slog.DebugContext(r.Context(), "collector: example route: write response", "error", err)
+				}
 			}),
 			Identify: requestInfoFromHeaders,
 		},
