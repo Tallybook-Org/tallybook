@@ -574,6 +574,49 @@ func TestLoad_ReportsAllErrorsAtOnce(t *testing.T) {
 	}
 }
 
+// TestParseLogLevel pins every arm of parseLogLevel's switch: each accepted
+// level name, the "warning" alias, case-insensitivity, and the error return
+// for anything else. The switch is the only validation TB_LOG_LEVEL gets, so
+// an unrecognised value must be rejected rather than silently falling back
+// to a default level.
+func TestParseLogLevel(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    slog.Level
+		wantErr bool
+	}{
+		{name: "debug", raw: "debug", want: slog.LevelDebug},
+		{name: "info", raw: "info", want: slog.LevelInfo},
+		{name: "warn", raw: "warn", want: slog.LevelWarn},
+		{name: "warning alias", raw: "warning", want: slog.LevelWarn},
+		{name: "error", raw: "error", want: slog.LevelError},
+		{name: "mixed case", raw: "WaRnInG", want: slog.LevelWarn},
+		{name: "empty", raw: "", wantErr: true},
+		{name: "unknown", raw: "verbose", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseLogLevel(tt.raw)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("parseLogLevel(%q) returned nil error, want error", tt.raw)
+				}
+				if !strings.Contains(err.Error(), fmt.Sprintf("%q", tt.raw)) {
+					t.Errorf("error %q does not quote the rejected value %q", err, tt.raw)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseLogLevel(%q) returned unexpected error: %v", tt.raw, err)
+			}
+			if got != tt.want {
+				t.Errorf("parseLogLevel(%q) = %v, want %v", tt.raw, got, tt.want)
+			}
+		})
+	}
+}
+
 // TestConfig_StringRedactsSecret is the redaction test required by the
 // system prompt: the config's String() method must never emit the operator
 // secret, in any of its forms (Secret's zero-arg String and Reveal, %s, %v,
