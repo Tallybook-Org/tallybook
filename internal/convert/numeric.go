@@ -24,6 +24,12 @@ func NumericToBigInt(n pgtype.Numeric) (*big.Int, error) {
 	if !n.Valid {
 		return nil, errors.New("numeric value is NULL")
 	}
+	if n.NaN {
+		return nil, errors.New("numeric value is NaN")
+	}
+	if n.InfinityModifier != pgtype.Finite {
+		return nil, fmt.Errorf("numeric value is %s, want a finite integer", n.InfinityModifier)
+	}
 	if n.Int == nil {
 		return big.NewInt(0), nil
 	}
