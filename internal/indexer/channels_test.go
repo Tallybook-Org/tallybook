@@ -247,9 +247,12 @@ func TestApplyChannelOpen_DuplicateEventIsIdempotent(t *testing.T) {
 
 // TestApplyChannelClose_ComputesDeadline is the literal "deadline
 // computation" coverage step 37 asks for: refund_deadline_ledger must be
-// exactly effective_at_ledger + refund_waiting_period, using the channel's
-// own refund_waiting_period captured at Open — checked across several
-// values, including a zero waiting period (deadline == start).
+// exactly the Close event's effective_at_ledger, the ledger one-way-channel
+// itself computes as close_start's ledger plus refund_waiting_period (or the
+// current ledger for an immediate close) and at which refund becomes
+// callable. The channel's own refund_waiting_period, captured at Open, must
+// not be added to it again — checked across several values, including a zero
+// waiting period and one larger than any ledger here.
 func TestApplyChannelClose_ComputesDeadline(t *testing.T) {
 	tests := []struct {
 		name                string
@@ -292,10 +295,10 @@ func TestApplyChannelClose_ComputesDeadline(t *testing.T) {
 			if closeStarted != int32(tt.effectiveAtLedger) {
 				t.Errorf("close_started_ledger = %d, want %d", closeStarted, tt.effectiveAtLedger)
 			}
-			wantDeadline := int32(tt.effectiveAtLedger + tt.refundWaitingPeriod)
+			wantDeadline := int32(tt.effectiveAtLedger)
 			if deadline != wantDeadline {
-				t.Errorf("refund_deadline_ledger = %d, want %d (effective_at_ledger %d + refund_waiting_period %d)",
-					deadline, wantDeadline, tt.effectiveAtLedger, tt.refundWaitingPeriod)
+				t.Errorf("refund_deadline_ledger = %d, want %d (the Close event's effective_at_ledger; refund_waiting_period %d is already part of it)",
+					deadline, wantDeadline, tt.refundWaitingPeriod)
 			}
 		})
 	}

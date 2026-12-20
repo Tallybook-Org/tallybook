@@ -90,19 +90,23 @@ const updateChannelCloseSQL = `
 UPDATE channels
 SET status = 'closing',
     close_started_ledger = $2,
-    refund_deadline_ledger = $2 + refund_waiting_period,
+    refund_deadline_ledger = $2,
     updated_at = now()
 WHERE address = $1`
 
-// applyChannelClose records that close_start was called: the deadline
-// computation §6 depends on entirely. close_started_ledger is the Close
+// applyChannelClose records the Close event's effective ledger: the
+// deadline computation §6 depends on entirely. close_started_ledger is the
 // event's own effective_at_ledger field, not EventInfo.Ledger (the ledger
 // the event happened to be observed on) — using the contract's own value
 // is correct even if event delivery is ever delayed relative to when the
-// waiting period actually began. refund_deadline_ledger is computed here,
-// once, from that same ledger plus the channel's already-known
-// refund_waiting_period (captured at Open) — this is the number §6 calls
-// "the single most important number this system produces."
+// close actually took effect. refund_deadline_ledger is that same value:
+// one-way-channel already includes refund_waiting_period in
+// effective_at_ledger (close_start computes it as its own ledger plus the
+// waiting period, and close sets it to the current ledger), so adding the
+// waiting period again here would put the deadline the settler reacts to a
+// full waiting period after the ledger at which the funder can actually
+// call refund. This is the number §6 calls "the single most important
+// number this system produces."
 func applyChannelClose(ctx context.Context, tx pgx.Tx, ev stellar.EventInfo) error {
 	decoded, err := stellar.DecodeChannelCloseEvent(ev.Value)
 	if err != nil {
