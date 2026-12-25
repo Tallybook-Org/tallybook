@@ -710,6 +710,15 @@ func TestBilledAmount_EmptyPeriod(t *testing.T) {
 	})
 }
 
+// ExampleAnchorer_UnresolvedAttempts shows the restart sweep: list the anchor
+// attempts still in flight and reconcile each one.
+//
+// There is deliberately no // Output: comment. UnresolvedAttempts reads the
+// anchor_attempts table, so its result depends on database state this example
+// cannot set up without a live Postgres, and the pool here is a zero value that
+// must never be dialed. Without an Output line go test only compiles the
+// example, pinning the call shape; the behaviour is covered by the reconcile
+// tests in anchor_idempotency_test.go.
 func ExampleAnchorer_UnresolvedAttempts() {
 	a := NewAnchorer(&pgxpool.Pool{})
 	statements := &fakeStatementReader{statements: map[uint64]*stellar.Statement{}}

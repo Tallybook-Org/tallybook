@@ -346,10 +346,8 @@ func ExampleStatementRegistry_ListStatements() {
 
 // ExampleStatementRegistry_GetDispute reads the dispute opened against one
 // statement. ResolvedLedger is nil until the dispute is resolved, so it is
-// checked before use. It replays the recorded get_dispute fixture. No
-// // Output: is asserted, deliberately: go test then only compiles this
-// example, which is enough to break the build if the signature changes,
-// while ExampleDispute asserts the decoded fields.
+// checked before use. It replays the recorded get_dispute fixture through a
+// local server, so it opens no network connection.
 func ExampleStatementRegistry_GetDispute() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -373,6 +371,8 @@ func ExampleStatementRegistry_GetDispute() {
 		return
 	}
 	fmt.Println("resolved at ledger", *dispute.ResolvedLedger)
+	// Output:
+	// open since ledger 4612540
 }
 
 // ExampleStatementRegistry_OpenDispute shows the call shape for opening a

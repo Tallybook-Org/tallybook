@@ -384,22 +384,27 @@ func TestChannel_PrepareCommitment_ErrorBranches(t *testing.T) {
 	}
 }
 
-// ExampleChannel demonstrates constructing a Channel binding.
-// The zero value of Channel has all fields zero-valued.
-// A caller must provide a client, contract ID, and network passphrase.
+// ExampleChannel shows that a Channel is constructed with NewChannel from a
+// client, a contract ID and the network passphrase, and that the commitment a
+// payer signs for it is derived offline from the same contract ID and
+// passphrase. No network call is made.
 func ExampleChannel() {
-	// Zero value: all fields are zero-valued (nil Client, empty strings)
-	var _ = Channel{}
-	//
-	// Constructed via NewChannel (caller must provide client, contract ID, and network passphrase):
-	//   ch := NewChannel(client, "CB2IEP4SQ2GC5747HFHNMXEYWEULC5Z5TTTLET2QA4CAA5SYCWAXFKAW", "Test SDF Network ; September 2015")
-	//   _ = ch.Token(context.Background())
-	//
-	// The package fills in:
-	//   - Client for RPC communication
-	//   - NetworkPassphrase stored for use by all methods
-	//   - All getter methods (Token, From, To, etc.) perform simulated calls
-	_ = struct{}{}
+	const (
+		contractID        = "CB2IEP4SQ2GC5747HFHNMXEYWEULC5Z5TTTLET2QA4CAA5SYCWAXFKAW"
+		networkPassphrase = "Test SDF Network ; September 2015"
+	)
+	ch := NewChannel(NewClient("http://127.0.0.1:0", nil), contractID, networkPassphrase)
+	fmt.Println("constructed:", ch != nil)
+
+	commitment, err := BuildCommitment(contractID, networkPassphrase, big.NewInt(10_000))
+	if err != nil {
+		fmt.Println("commitment:", err)
+		return
+	}
+	fmt.Println("commitment bytes:", len(commitment))
+	// Output:
+	// constructed: true
+	// commitment bytes: 192
 }
 
 // simulateResultServer returns an httptest.Server that answers any
@@ -668,6 +673,15 @@ func ExampleChannel_Refund() {
 	fmt.Println("refund submitted:", hash)
 }
 
+// ExampleChannel_Settle shows the call shape of Channel.Settle: the recipient
+// withdraws against a cumulative commitment without closing the channel.
+//
+// There is deliberately no // Output: comment. Settle simulates and submits an
+// on-chain transaction, and there is no recorded settle response under
+// testdata/stellar/ to replay; the stub server below only answers a method the
+// real RPC does not have, so the call would fail if it ran. Without an Output
+// comment go test compiles the example to catch signature drift, and does not
+// execute it.
 func ExampleChannel_Settle() {
 	const (
 		contractID        = "CB2IEP4SQ2GC5747HFHNMXEYWEULC5Z5TTTLET2QA4CAA5SYCWAXFKAW"

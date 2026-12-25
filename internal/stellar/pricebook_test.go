@@ -341,10 +341,9 @@ func ExamplePriceBook_VersionAt() {
 
 // ExamplePriceBook_Publish publishes a price schedule. The signer is both the
 // transaction source and the operator, so no separate operator argument is
-// passed. It replays the recorded responses of a real testnet publish. No
-// // Output: is asserted, deliberately: go test then only compiles this
-// example, which is enough to break the build if the signature changes,
-// while TestPriceBook_Publish asserts the version and transaction hash.
+// passed. It replays the recorded responses of a real testnet publish through
+// a local server, so it opens no network connection; the asserted output is
+// the version and transaction hash recorded in those responses.
 func ExamplePriceBook_Publish() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -373,6 +372,9 @@ func ExamplePriceBook_Publish() {
 	}
 	fmt.Println("published version:", version)
 	fmt.Println("transaction:", tx)
+	// Output:
+	// published version: 2
+	// transaction: 9bf5edffad2c4dc70fa82e26b042dfc8b7d704a0054749154bfac064192fe68c
 }
 
 // ExamplePriceBook_GetVersion reads the full published record for one of an

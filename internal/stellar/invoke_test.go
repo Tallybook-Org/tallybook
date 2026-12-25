@@ -408,11 +408,9 @@ func ExampleSimulateCall() {
 // settled transaction's own result metadata, not from what simulation
 // predicted, so it is the value that actually landed on chain. It replays
 // the recorded responses of a real testnet publish (account lookup,
-// simulate, send, poll), so no real network connection is opened. No
-// // Output: is asserted, deliberately: go test then only compiles this
-// example, which is enough to break the build if the signature changes,
-// while TestPriceBook_Publish asserts the same flow's version and
-// transaction hash.
+// simulate, send, poll) through a local server, so no real network
+// connection is opened; the asserted output is the version and transaction
+// hash recorded in those responses.
 func ExampleInvokeAndSubmit() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -461,6 +459,9 @@ func ExampleInvokeAndSubmit() {
 	}
 	fmt.Println("published version:", version)
 	fmt.Println("transaction:", tx)
+	// Output:
+	// published version: 2
+	// transaction: 9bf5edffad2c4dc70fa82e26b042dfc8b7d704a0054749154bfac064192fe68c
 }
 
 // TestMuxedAccount covers the error branch of muxedAccount — when the

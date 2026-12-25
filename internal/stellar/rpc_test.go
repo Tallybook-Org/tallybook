@@ -1240,6 +1240,7 @@ func ExampleRestorePreamble() {
 	fmt.Println(rp.MinResourceFee)
 	// TransactionData is intentionally not printed: its value is opaque
 	// base64 XDR that cannot be asserted portably in an example.
+
 	// Output:
 	// 50000
 }
