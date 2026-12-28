@@ -1244,6 +1244,32 @@ func ExampleRestorePreamble() {
 	// 50000
 }
 
+// ExampleClient constructs a Soroban JSON-RPC Client with NewClient and
+// fetches the latest ledger from a local httptest server replaying the
+// recorded get_latest_ledger fixture.
+func ExampleClient() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	handler, err := sequencedFixtureHandler(map[string][]string{
+		"getLatestLedger": {"get_latest_ledger"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	client := NewClient(srv.URL, nil)
+	ledger, err := client.GetLatestLedger(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("ok:", ledger.Sequence > 0)
+	// Output:
+	// ok: true
+}
+
 // ExampleClient_SimulateTransaction runs a trial invocation and reads back
 // its predicted return value and fee. A simulation that ran but failed (the
 // contract call would trap) is not a JSON-RPC error: SimulateTransaction
